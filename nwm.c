@@ -5,7 +5,7 @@
 #include <keyboard.h>
 #include <mouse.h>
 
-/* Structs */
+/* structs */
 enum {
 	MAXDESKTOPS = 9,
 	STATUSHEIGHT = 20,
@@ -147,15 +147,11 @@ keyboardhandler(void *arg)
 	char buf[128];
 	int n;
 	while ((n = read(kbdin, buf, sizeof buf)) > 0) {
-		if (buf[0] == Kshift && buf[1] == '1') { // Shift+1
-			// Переключить виртуальный рабочий стол
+		if (buf[0] == Kmod && buf[1] == '1') { /* Mod+1 */
+			/* switch workspace */
 		}
-		if (buf[0] == Kmod && buf[1] == 'j') { // Mod+j
-			// Переключить фокус на следующее окно
-		}
-		if (buf[0] == 'L' && buf[1] == '1') { // Ctrl+1
-			// Переключить на первый тайл
-			// (реализуйте логику изменения rect окон)
+		if (buf[0] == Kmod && buf[1] == 'j') { /* Mod+j */
+			/* switch focus */
 		}
 	}
 }
@@ -198,7 +194,7 @@ newwindow(void)
 {
 	Window *w = malloc(sizeof(Window));
 	w->fd = open("/dev/window", OWRITE);
-	// Настройка rect (например, разделение экрана)
+	// todo: setup rect (split screen)
 	w->rect = Rect(0, 0, 400, 300);
 	w->title = "nwm";
 	w->next = windows;
