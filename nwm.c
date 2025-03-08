@@ -5,7 +5,6 @@
 #include <keyboard.h>
 #include <mouse.h>
 
-/* structs */
 enum {
 	MAXDESKTOPS = 9,
 	STATUSHEIGHT = 20,
@@ -26,12 +25,17 @@ typedef struct {
 	int num;
 } Desktop;
 
-/* function declarations */
-void drawstatus(void);
-void switchdesk(int);
-void loadwallpaper(void);
+typedef struct NotifyMsg NotifyMsg;
+struct NotifyMsg {
+	char text[256];
+	uvlong timeout;
+};
 
-/* variables */
+/* Global variables */
+static Channel *kbdchan;
+Keyboardctl *kbdctl;
+
+static Channel* notifychan;
 Desktop desks[MAXDESKTOPS];
 int currentdesk = 0;
 Image *statusbg, *accentcol, *greenbg;
@@ -39,12 +43,36 @@ char *statuscmd = nil;
 Rectangle iconrects[MAXDESKTOPS];
 char notification[256];
 uvlong notification_ts;
-int notification_fd;
-char* notifypath = "/dev/nwm_notify";
+char* notifypath = "/dev/dwm_notify";
 Image *wallpaper = nil;
 char *wallpaperpath = nil;
 
-/* function implementations */
+/* Function prototypes */
+void drawstatus(void);
+void switchdesk(int);
+void loadwallpaper(void);
+void tilewindows(int);
+
+char*
+execstatus(void)
+{
+	static char buf[512];
+	int fd[2];
+
+	if(!statuscmd) return "dwm";
+
+	pipe(fd);
+	if(fork() == 0){
+		close(fd[0]);
+		dup(fd[1], 1);
+		execl("/bin/rc", "rc", "-c", statuscmd, nil);
+	}
+	close(fd[1]);
+	read(fd[0], buf, sizeof(buf)-1);
+	buf[sizeof(buf)-1] = 0;
+	return buf;
+}
+
 void
 drawnotification(void)
 {
@@ -120,58 +148,6 @@ drawstatus(void)
 	flushimage(display, 1);
 }
 
-char*
-execstatus(void)
-{
-	static char buf[512];
-	int fd[2];
-
-	if(!statuscmd) return "nwm";
-
-	pipe(fd);
-	if(fork() == 0){
-		close(fd[0]);
-		dup(fd[1], 1);
-		execl("/bin/rc", "rc", "-c", statuscmd, nil);
-		exits(nil);
-	}
-	close(fd[1]);
-	read(fd[0], buf, sizeof(buf)-1);
-	buf[sizeof(buf)-1] = 0;
-	return buf;
-}
-
-void
-keyboardhandler(void *arg)
-{
-	char buf[128];
-	int n;
-	while ((n = read(kbdin, buf, sizeof buf)) > 0) {
-		if (buf[0] == Kmod && buf[1] == '1') { /* Mod+1 */
-			/* switch workspace */
-		}
-		if (buf[0] == Kmod && buf[1] == 'j') { /* Mod+j */
-			/* switch focus */
-		}
-	}
-}
-
-void
-loadwallpaper(void)
-{
-	if(wallpaperpath == nil)
-		return;
-
-	int fd = open(wallpaperpath, OREAD);
-	if(fd < 0){
-		fprint(2, "failed to open wallpaper: %r\n");
-		return;
-	}
-
-	wallpaper = readimage(display, fd, 0);
-	close(fd);
-}
-
 void
 mousehandler(void* arg)
 {
@@ -186,45 +162,6 @@ mousehandler(void* arg)
 				}
 			}
 		}
-	}
-}
-
-Window*
-newwindow(void)
-{
-	Window *w = malloc(sizeof(Window));
-	w->fd = open("/dev/window", OWRITE);
-	// todo: setup rect (split screen)
-	w->rect = Rect(0, 0, 400, 300);
-	w->title = "nwm";
-	w->next = windows;
-	windows = w;
-	return w;
-}
-
-void
-notifyfs(void* arg)
-{
-	int fd, cfd;
-	char data[256];
-
-	if(access(notifypath, AEXIST) == 0)
-		remove(notifypath);
-	if(syspipe() < 0)
-		sysfatal("pipe: %r");
-	bind("/pipe", notifypath, MREPL);
-
-	for(;;){
-		cfd = open(notifypath, OREAD);
-		if(cfd < 0) continue;
-
-		int n = read(cfd, data, sizeof(data)-1);
-		if(n > 0){
-			data[n] = 0;
-			strncpy(notification, data, sizeof(notification));
-			notification_ts = nsec() + 10*1000000000LL;
-		}
-		close(cfd);
 	}
 }
 
@@ -245,6 +182,96 @@ switchdesk(int newdesk)
 	drawstatus();
 }
 
+void keyboardthread(void* arg) {
+	Keyboardctl *kbd = arg;
+	Rune r;
+
+	for(;;) {
+		if(recv(kbd->c, &r) == 1) {
+			fprint(2, "Key pressed: %C\n", r);
+			send(kbdchan, &r);
+		}
+	}
+}
+
+
+void
+keyboardhandler(void* arg)
+{
+	char* buf;
+
+	while((buf = recvp(kbdchan)) != nil){
+		if(buf[0] >= '1' && buf[0] <= '9'){
+			int desk = buf[0] - '1';
+			switchdesk(desk);
+		}
+		free(buf);
+	}
+}
+
+void
+notifyhandler(void* arg)
+{
+	NotifyMsg msg;
+	uvlong now;
+
+	while(1){
+		now = nsec();
+		if(recv(notifychan, &msg) == -1)
+			continue;
+
+		strncpy(notification, msg.text, sizeof(notification));
+		notification_ts = msg.timeout;
+		drawstatus();
+	}
+}
+
+void
+notifyfs(void* arg)
+{
+	int fd, cfd;
+	char path[128];
+
+	snprint(path, sizeof(path), "%sctl", notifypath);
+	fd = create(path, OREAD|OCEXEC, 0666);
+	if(fd < 0) {
+		fprint(2, "notifyfs: can't create ctl: %r\n");
+		/*threadexitsall("notifyfs");*/
+		close(fd);
+	}
+
+	while(1){
+		cfd = await(notifypath, OREAD);
+		if(cfd < 0) continue;
+
+		NotifyMsg msg;
+		int n = read(cfd, msg.text, sizeof(msg.text)-1);
+		if(n > 0){
+			msg.text[n] = 0;
+			msg.timeout = nsec() + 10*1000000000LL;
+			send(notifychan, &msg);
+		}
+		close(cfd);
+	}
+}
+
+void
+loadwallpaper(void)
+{
+	if(wallpaperpath == nil)
+		return;
+
+	int fd = open(wallpaperpath, OREAD);
+	if(fd < 0){
+		fprint(2, "failed to open wallpaper: %r\n");
+		return;
+	}
+
+	wallpaper = readimage(display, fd, 0);
+	close(fd);
+}
+
+/* Tile window management (example implementation) */
 void
 tilewindows(int desk)
 {
@@ -271,6 +298,13 @@ tilewindows(int desk)
 	}
 }
 
+static void
+usage(void)
+{
+	fprint(2, "usage: %s [-s label]\n", argv0);
+	threadexitsall("usage");
+}
+
 void
 threadmain(int argc, char* argv[])
 {
@@ -283,8 +317,10 @@ threadmain(int argc, char* argv[])
 				break;
 	}ARGEND
 
-		 initdraw(nil, nil, "nwm");
-	kbdin = open("/dev/kbd", OREAD);
+	if(initdraw(nil, nil, "dwm") < 0){
+		fprint(2, "dwm: can't open display: %r\n");
+		threadexitsall("initdraw");
+	}
 
 	statusbg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0xCCCCCCFF);
 	accentcol = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0x0055FFFF);
@@ -293,9 +329,18 @@ threadmain(int argc, char* argv[])
 	loadwallpaper();
 	drawstatus();
 
-	proccreate(keyboardhandler, nil, 4096);
+	kbdctl = initkeyboard(nil);
+	if(kbdctl == nil)
+		sysfatal("initkeyboard failed");
+	kbdchan = chancreate(sizeof(Rune), 32);
+	proccreate(keyboardthread, kbdctl, 8*1024);
+
+	notifychan = chancreate(sizeof(NotifyMsg), 0);
+
+	/*proccreate(keyboardhandler, nil, 4096);*/
 	proccreate(mousehandler, nil, 4096);
 	proccreate(notifyfs, nil, 4096);
+	proccreate(notifyhandler, nil, 4096);
 
 	for(;;){
 		sleep(5000);
