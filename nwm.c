@@ -6,11 +6,45 @@
 #include <mouse.h>
 
 enum {
+	MShift   = 1<<0,
+	MControl = 1<<1,
+	MMeta    = 1<<2,
+	MSuper   = 1<<5,  // Mod4 в Plan 9
+	Mmod4    = 1<<0,
+	Mctl     = 1<<1,
+	Mshift   = 1<<2,
+	CTRL_1   = 0x11,
+	CTRL_2   = 0x12,
+};
+
+enum {
+	/*KF      = 0xF000,*/
+	Spec    = 0xF800,
+	Kmeta   = KF|0x15,  // Код Alt
+	/*Kshift  = KF|0x16,  // Код клавиши Shift*/
+	/*Kctl    = KF|0x17,  // Код Control*/
+	Ksuper  = Spec|0x68, // Код Super/Win
+	Kmod4=	Spec|0x68,
+};
+
+enum {
 	MAXDESKTOPS = 9,
 	STATUSHEIGHT = 20,
 	ICONSIZE = 16,
-	PADDING = 4
+	PADDING = 4,
+	Maxtoken = 16,
 };
+
+typedef struct {
+	Rune r;
+	int mod;
+} Key;
+
+static struct {
+	Channel *kbdc;
+	Channel *keyc;
+	int mods;
+} keyboard;
 
 typedef struct Window Window;
 struct Window {
@@ -31,27 +65,36 @@ struct NotifyMsg {
 	uvlong timeout;
 };
 
-/* Global variables */
-static Channel *kbdchan;
-Keyboardctl *kbdctl;
-
-static Channel* notifychan;
-Desktop desks[MAXDESKTOPS];
-int currentdesk = 0;
-Image *statusbg, *accentcol, *greenbg;
-char *statuscmd = nil;
-Rectangle iconrects[MAXDESKTOPS];
-char notification[256];
-uvlong notification_ts;
-char* notifypath = "/dev/dwm_notify";
-Image *wallpaper = nil;
-char *wallpaperpath = nil;
+typedef struct KeyEvent KeyEvent;
+struct KeyEvent {
+	Rune r;
+	int mod;
+};
 
 /* Function prototypes */
-void drawstatus(void);
-void switchdesk(int);
-void loadwallpaper(void);
-void tilewindows(int);
+static void drawstatus(void);
+static void switchdesk(int);
+static void loadwallpaper(void);
+/*static void tilewindows(int);*/
+
+/* variables */
+/*static Channel *kbdchan;*/
+static Keyboardctl *kbdctl;
+/*static int mod = 0;*/
+static Mousectl *mousectl;
+static Channel *notifychan;
+static Desktop desks[MAXDESKTOPS];
+static int currentdesk = 0;
+static Image *statusbg = nil;
+static Image *accentcol = nil;
+static Image *greenbg = nil;
+static Image *wallpaper = nil;
+static char *wallpaperpath = nil;
+static char *statuscmd = nil;
+static Rectangle iconrects[MAXDESKTOPS];
+static char notification[256];
+static uvlong notification_ts;
+static char* notifypath = "/dev/dwm_notify";
 
 char*
 execstatus(void)
@@ -119,42 +162,70 @@ drawstatus(void)
 	Point p = Pt(PADDING, 2);
 	Font *f = font;
 
-	draw(screen, screen->r, statusbg, nil, ZP);
+	// Создаём кастомные цвета
+	Image *activefg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0xFFFFFFFF); // Белый
+	Image *inactivefg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0x888888FF); // Серый
+	Image *activebg = accentcol; // Оранжевый (уже инициализирован)
+	Image *inactivebg = statusbg; // Чёрный (уже инициализирован)
 
+	// Очищаем весь статусбар чёрным
+	draw(screen, screen->r, inactivebg, nil, ZP);
+
+	// Рисуем иконки рабочих столов
 	for(int i = 0; i < MAXDESKTOPS; i++){
 		Rectangle r = Rect(p.x, p.y, p.x+ICONSIZE, p.y+ICONSIZE);
 		iconrects[i] = r;
 
 		if(i == currentdesk){
-			border(screen, r, 1, accentcol, ZP);
-			draw(screen, insetrect(r, 1), statusbg, nil, ZP);
+			// Активный стол - оранжевый фон + белый текст
+			draw(screen, r, activebg, nil, ZP);
+			char num[2] = { '1'+i, 0 };
+			Point tp = addpt(r.min, Pt(ICONSIZE/2-4, ICONSIZE/2-6));
+			string(screen, tp, activefg, ZP, f, num);
 		} else {
-			draw(screen, r, statusbg, nil, ZP);
-			border(screen, r, 1, display->black, ZP);
+			// Неактивный стол - чёрный фон + серый текст
+			draw(screen, r, inactivebg, nil, ZP);
+			char num[2] = { '1'+i, 0 };
+			Point tp = addpt(r.min, Pt(ICONSIZE/2-4, ICONSIZE/2-6));
+			string(screen, tp, inactivefg, ZP, f, num);
 		}
-
-		char num[2] = { '1'+i, 0 };
-		Point tp = addpt(r.min, Pt(ICONSIZE/2-4, ICONSIZE/2-6));
-		string(screen, tp, display->black, ZP, f, num);
 
 		p.x += ICONSIZE + PADDING;
 	}
 
-	Point rp = Pt(screen->r.max.x - 50, p.y+2);
-	string(screen, rp, display->black, ZP, f, rightstatus);
+	// Правая часть статусбара (оранжевый фон + белый текст)
+	int statuswidth = stringwidth(f, rightstatus) + 20;
+	Rectangle statusr = Rect(
+		screen->r.max.x - statuswidth,
+		p.y,
+		screen->r.max.x,
+		p.y + ICONSIZE
+		);
 
+	draw(screen, statusr, activebg, nil, ZP);
+	Point rp = Pt(statusr.min.x + 10, p.y + 2);
+	string(screen, rp, activefg, ZP, f, rightstatus);
+
+	// Фон рабочей области
 	drawworkspacebg();
+
+	// Уведомления
 	drawnotification();
+
 	flushimage(display, 1);
+
+	// Освобождаем временные изображения
+	freeimage(activefg);
+	freeimage(inactivefg);
 }
 
 void
 mousehandler(void* arg)
 {
 	Mouse m;
-	int fd = open("/dev/mouse", OREAD);
-	while(read(fd, &m, sizeof(m)) == sizeof(m)){
-		if(m.buttons == 4){
+	while(recv(mousectl->c, &m)){
+		if(m.buttons & 1){
+			// Left button
 			for(int i = 0; i < MAXDESKTOPS; i++){
 				if(ptinrect(m.xy, iconrects[i])){
 					switchdesk(i);
@@ -180,32 +251,84 @@ switchdesk(int newdesk)
 		write(w->fd, "show", 4);
 
 	drawstatus();
+	fprint(2, "switchdesk %d\n", newdesk);
 }
 
-void keyboardthread(void* arg) {
+static void
+keyboardthread(void *arg)
+{
 	Keyboardctl *kbd = arg;
 	Rune r;
+	Key k;
+	char ch[128];
 
-	for(;;) {
-		if(recv(kbd->c, &r) == 1) {
-			fprint(2, "Key pressed: %C\n", r);
-			send(kbdchan, &r);
+	while(1){
+		/* Получаем Rune из канала клавиатуры */
+		if(recv(kbd->c, &r) < 0){
+			fprint(2, "keyboard recv error: %r\n");
+			break;
+		}
+
+		runetochar(ch, &r);
+
+		keyboard.mods = 0;
+		if(utfrune(ch, Kmod4) != nil)
+			fprint(2, "keyboard super\n");
+		if(utfrune(ch, Kctl) != nil)
+			fprint(2, "keyboard ctrl\n");
+		if(utfrune(ch, Kshift) != nil)
+			fprint(2, "keyboard shift\n");
+
+		k.r = r;
+		k.mod = keyboard.mods;
+
+		fprint(2, "key: %p\n", r);
+
+		/* Обновляем модификаторы */
+		/*if(r == Kmod4)
+			fprint(2, "key: super\n");
+		else if(r == Kctl)
+		fprint(2, "key: ctrl\n");*/
+
+		switch(r){
+		case Kshift:
+			fprint(2, "key: shift\n");
+			keyboard.mods ^= MShift;
+			break;
+		case Kctl:
+			fprint(2, "key: ctrl\n");
+			keyboard.mods ^= MControl;
+			break;
+		case Kalt:
+			fprint(2, "key: meta\n");
+			keyboard.mods ^= MMeta;
+			break;
+		case Ksuper:
+			fprint(2, "key: suoer\n");
+			keyboard.mods ^= MSuper;
+			break;
+		default:
+			fprint(2, "key: other\n");
+			sendp(keyboard.keyc, &k);
 		}
 	}
 }
 
-
-void
-keyboardhandler(void* arg)
+static void
+keyboardhandler(void*)
 {
-	char* buf;
+	Key k;
 
-	while((buf = recvp(kbdchan)) != nil){
-		if(buf[0] >= '1' && buf[0] <= '9'){
-			int desk = buf[0] - '1';
-			switchdesk(desk);
+	while(recv(keyboard.keyc, &k) == 1){
+		fprint(2, "keyh: key: %d\n", k.r);
+		if(k.mod & MControl){
+			switch(k.r){
+			case '1': case '2': case '3': case '4': case '5':
+			case '6': case '7': case '8': case '9':
+				switchdesk(k.r - '1');
+				break;
+			}
 		}
-		free(buf);
 	}
 }
 
@@ -271,8 +394,7 @@ loadwallpaper(void)
 	close(fd);
 }
 
-/* Tile window management (example implementation) */
-void
+/*static void
 tilewindows(int desk)
 {
 	int n = desks[desk].num;
@@ -296,7 +418,7 @@ tilewindows(int desk)
 		       w->rect.max.x, w->rect.max.y);
 		x += slavewidth;
 	}
-}
+	}*/
 
 static void
 usage(void)
@@ -322,23 +444,32 @@ threadmain(int argc, char* argv[])
 		threadexitsall("initdraw");
 	}
 
-	statusbg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0xCCCCCCFF);
+	/*statusbg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0xCCCCCCFF);
 	accentcol = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0x0055FFFF);
-	greenbg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0x00FF00FF);
+	greenbg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0x00FF00FF);*/
+	statusbg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0x000000FF);
+	accentcol = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0xFFA500FF);
+	greenbg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0x000000FF);
 
 	loadwallpaper();
 	drawstatus();
 
+	keyboard.mods = 0;
 	kbdctl = initkeyboard(nil);
 	if(kbdctl == nil)
 		sysfatal("initkeyboard failed");
-	kbdchan = chancreate(sizeof(Rune), 32);
+	keyboard.keyc = chancreate(sizeof(Key), 0);
+	keyboard.mods = 0;
 	proccreate(keyboardthread, kbdctl, 8*1024);
+	proccreate(keyboardhandler, nil, 4096);
+
+	mousectl = initmouse(nil, screen);
+	if(mousectl == nil)
+		sysfatal("initmouse failed");
+	proccreate(mousehandler, nil, 4096);
 
 	notifychan = chancreate(sizeof(NotifyMsg), 0);
 
-	/*proccreate(keyboardhandler, nil, 4096);*/
-	proccreate(mousehandler, nil, 4096);
 	proccreate(notifyfs, nil, 4096);
 	proccreate(notifyhandler, nil, 4096);
 

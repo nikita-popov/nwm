@@ -3,10 +3,14 @@ Initial stuff:
 - draw some white text - done
 - draw green line - obsolet
 - draw bar with 9 (1-9) tags and version (as status) - done
-- get and print kb input, close nwm on kb command
-- open/close fullscreen window on kb command
-- set tag to window and switch tag on kb command
-- get click on tag/status
-- draw window with mouse in float layout (rio/dwm swallow)
-- show status (text output from rc script, like i3status)
+- get and print kb input, close nwm on kb command - done
+- open/close fullscreen window on kb command - done
+- set tag to window and switch tag on kb command - done
+- get click on tag/status - done
+- draw window with mouse in float layout (rio/dwm swallow) - obsolet, just run window with rio
+- show status (text output from rc script, like i3status) - done
+- run new window on S-n
+- run window with vt on S-t
+- run window with nty on S-Ret
+- run window with command on S-r, command input in status (like dmenu)
 - fill man and publish
