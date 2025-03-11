@@ -2,12 +2,7 @@ nwm
 
 1. Description
 
-dwm like window manager for Plan 9/9front system. As a part of "typemachine"
-project nwm provides a more keyboard oriented interface that Rio.
-
-If you don't like it - just not use it.
-Not everything about the legacy was so bad that it should be so easily
-abandoned.
+dwm like window manager for Plan 9/9front system.
 
 2. Build
 
@@ -25,20 +20,3 @@ For more details see config.h.
 4. Bugs
 
 Yes.
-
-5. FQA
-
-Q: Why not just Rio?
-A: Rio is too mouse-oriented. Looks like people like keyboard-driven interfaces.
-
-Q: What name means?
-A: WM as usual. N may be as follow:
-- Nine
-- Not
-- No
-- None
-
-Q: What main goal?
-A: Ability to use Plan 9/9front without mouse. More usual expirience for UNIX
-users. Not everything about the legacy was so bad that it should be so easily
-abandoned.
