@@ -1,2 +1,0 @@
-#!/usr/local/plan9/bin/rc
-echo `{date +'%Y-%m-%d_%H:%M:%S'}' | nwm'

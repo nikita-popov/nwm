@@ -1,29 +1,31 @@
 #include <u.h>
 #include <libc.h>
 #include <draw.h>
-#include <keyboard.h>
-#include <mouse.h>
 #include <thread.h>
+#include <cursor.h>
+#include <mouse.h>
+#include <keyboard.h>
+#include <frame.h>
+#include <fcall.h>
+#include <plumb.h>
+#include "dat.h"
+#include "fns.h"
 
 enum {
 	MShift   = 1<<0,
 	MControl = 1<<1,
 	MMeta    = 1<<2,
 	MSuper   = 1<<5,  // Mod4 в Plan 9
+	//
 	Mmod4    = 1<<0,
 	Mctl     = 1<<1,
 	Mshift   = 1<<2,
-	CTRL_1   = 0x11,
-	CTRL_2   = 0x12,
 };
 
 enum {
-	/*KF      = 0xF000,*/
 	/*Spec    = 0xF800,*/
-	Kmeta   = KF|0x15,  // Код Alt
-	/*Kshift  = KF|0x16,  // Код клавиши Shift*/
-	/*Kctl    = KF|0x17,  // Код Control*/
-	Ksuper  = Spec|0x68, // Код Super/Win
+	Kmeta   = KF|0x15,
+	Ksuper  = Spec|0x68,
 	/*Kmod4=	Spec|0x68,*/
 };
 
@@ -35,29 +37,19 @@ enum {
 	PADDING = 4,
 };
 
-typedef struct {
-	Rune r;
-	int mod;
-} Key;
-
-static struct {
-	Channel *kbdc;
-	Channel *keyc;
-	int mods;
-} keyboard;
-
 typedef struct Window Window;
 struct Window {
-	int fd;
+	int id;
 	Rectangle rect;
 	int desktop;
 	Window* next;
 };
 
-typedef struct {
+typedef struct Desktop Desktop;
+struct Desktop {
 	Window* windows;
 	int num;
-} Desktop;
+};
 
 typedef struct NotifyMsg NotifyMsg;
 struct NotifyMsg {
@@ -65,24 +57,27 @@ struct NotifyMsg {
 	uvlong timeout;
 };
 
-typedef struct KeyEvent KeyEvent;
-struct KeyEvent {
-	Rune r;
-	int mod;
-};
-
 /* function declarations */
 static void drawstatus(void);
-static char* execstatus(void);
+static void drawworkspacebg(void);
+static char *execstatus(void);
+static int keyboardhandle(char *s);
+static void keyboardthread(void* arg);
+static int keyevent(char c, Rune r);
 static void loadwallpaper(void);
 static void switchdesk(int);
 /*static void tilewindows(int);*/
+static void winclose(void);
+static Window *winnew(void);
+static int winrun(char *name);
+static int wsyswctl(int id, int mode);
+static void wsysscan(int **ids, int *dsn);
 
 /* variables */
-/*static Channel *kbdchan;*/
 static Keyboardctl *kbdctl;
-/*static int mod = 0;*/
-static Mousectl *mousectl;
+static int mod = 0;
+//static Mousectl *mousectl;
+//
 static Channel *notifychan;
 static Desktop desks[MAXDESKTOPS];
 static int currentdesk = 0;
@@ -93,11 +88,13 @@ static Image *wallpaper = nil;
 static char *wallpaperpath = nil;
 static char *statuscmd = nil;
 static Rectangle iconrects[MAXDESKTOPS];
-static char notification[256];
-static uvlong notification_ts;
-static char *notifypath = "/dev/dwm_notify";
+/*static char notification[256];*/
+/*static uvlong notification_ts;*/
+/*static char *notifypath = "/dev/dwm_notify";*/
+static int wsys;
 
-void
+/* function implementations */
+/*static void
 drawnotification(void)
 {
 	if(notification[0] == 0 || nsec() > notification_ts){
@@ -115,9 +112,9 @@ drawnotification(void)
 	string(screen, addpt(r.min, Pt(10, 5)),
 	       display->black, ZP, font, notification);
 	freeimage(bg);
-}
+	}*/
 
-void
+static void
 drawworkspacebg(void)
 {
 	if(desks[currentdesk].num > 0)
@@ -136,10 +133,10 @@ drawworkspacebg(void)
 	}
 }
 
-void
+static void
 drawstatus(void)
 {
-	char *rightstatus = execstatus();
+	char *rightstatus = "nwm"; /* TODO: read from file */
 	Point p = Pt(PADDING, 2);
 	Font *f = font;
 
@@ -191,7 +188,7 @@ drawstatus(void)
 	drawworkspacebg();
 
 	// Уведомления
-	drawnotification();
+	/*drawnotification();*/
 
 	flushimage(display, 1);
 
@@ -200,102 +197,97 @@ drawstatus(void)
 	freeimage(inactivefg);
 }
 
-char*
-execstatus(void)
-{
-	static char buf[512];
-	int fd[2];
-
-	if(!statuscmd) return "nwm";
-
-	pipe(fd);
-	/*if(rfork(RFPROC|RFNOWAIT|RFNAMEG|RFENVG|RFCFDG|RFREND) == 0){*/
-	if(rfork(RFPROC|RFNOWAIT|RFNAMEG|RFENVG|RFCFDG) == 0){
-		close(fd[0]);
-		dup(fd[1], 1);
-		execl("/bin/rc", "rc", "-c", statuscmd, nil);
-	}
-	close(fd[1]);
-	read(fd[0], buf, sizeof(buf)-1);
-	buf[sizeof(buf)-1] = 0;
-	return buf;
-}
-
 static void
 keyboardthread(void *arg)
 {
-	Keyboardctl *kbd = arg;
-	Rune r;
-	Key k;
-	char ch[128];
+	char b[128];
+	int n;
+	int kbd_fd = open("/dev/kbd", OREAD);
 
-	while(1){
-		/* Получаем Rune из канала клавиатуры */
-		if(recv(kbd->c, &r) < 0){
-			fprint(2, "keyboard recv error: %r\n");
+	if (kbd_fd < 0)
+		sysfatal("open kbd: %r");
+
+	for(;;){
+		if ((n = read(kbd_fd, b, sizeof(b)-1)) <= 0)
 			break;
-			/*if (buf[0] == Kmod4 && buf[1] == 'j') {
-			// switch focus*/
+		b[n] = 0;
+		if(keyboardhandle(b) != 0)
+			break;
+	}
+	close(kbd_fd);
+}
+
+static int
+keyboardhandle(char *s)
+{
+	char b[128], *p;
+	int n, o;
+	Rune r;
+
+	o = 0;
+	b[o++] = *s;
+	if(*s == 'k' || *s == 'K'){
+		mod = 0;
+		if(utfrune(s+1, Kmod4) != nil)
+			mod |= Mmod4;
+		if(utfrune(s+1, Kctl) != nil)
+			//mod |= Mctl;
+			mod |= Mmod4;
+		if(utfrune(s+1, Kshift) != nil)
+			mod |= Mshift;
+	}
+
+	for(p = s+1; *p != 0; p += n){
+		if((n = chartorune(&r, p)) == 1 && r == Runeerror){
+			/* bail out */
+			n = strlen(p);
+			memmove(b+o, p, n);
+			o += n;
+			break;
 		}
 
-		runetochar(ch, &r);
-
-		keyboard.mods = 0;
-		if(utfrune(ch, Kmod4) != nil)
-			fprint(2, "keyboard super\n");
-		if(utfrune(ch, Kctl) != nil)
-			fprint(2, "keyboard ctrl\n");
-		if(utfrune(ch, Kshift) != nil)
-			fprint(2, "keyboard shift\n");
-
-		k.r = r;
-		k.mod = keyboard.mods;
-
-		fprint(2, "key: %p\n", r);
-
-		switch(r){
-		case Kshift:
-			fprint(2, "key: shift\n");
-			keyboard.mods ^= MShift;
-			break;
-		case Kctl:
-			fprint(2, "key: ctrl\n");
-			keyboard.mods ^= MControl;
-			break;
-		case Kalt:
-			fprint(2, "key: meta\n");
-			keyboard.mods ^= MMeta;
-			break;
-		case Ksuper:
-			fprint(2, "key: suoer\n");
-			keyboard.mods ^= MSuper;
-			break;
-		default:
-			fprint(2, "key: other\n");
-			sendp(keyboard.keyc, &k);
+		if((mod & Mmod4) == 0 || keyevent(*s, r) != 0){
+		/*if((mod & Mctl) == 0 || keyevent(*s, r) != 0){*/
+			memmove(b+o, p, n);
+			o += n;
 		}
 	}
+	b[o++] = 0;
+	/* TODO: Don't forward reserved keys */
+	return (o > 1 && write(1, b, o) <= 0) ? -1 : 0;
+}
+
+static int
+keyevent(char c, Rune r)
+{
+	if(c == 'c'){
+		fprint(2, "evenr %d\n", r);
+		if(r == '\n' && mod == Mmod4){
+			winnew();
+			return 0;
+		}
+		if(r == 'Q' && mod == (Mmod4|Mshift)){
+			winclose();
+			return 0;
+		}
+		if(r >= 17 && r <= 25){
+			switchdesk(r - 17);
+			return 0;
+		}
+	}
+	/* skip redundant event */
+	if(c == 'k' && (mod & Mshift) == 0)
+		return 0;
+	/* mod4 + shift + 1…0 yields a shifted value on 'c': workaround */
+	if(c == 'k' && mod == (Mmod4|Mshift) && r >= '1' && r <= '9'){
+		switchdesk(r - '1');
+		return 0;
+	}
+
+	return -1;
 }
 
 static void
-keyboardhandler(void*)
-{
-	Key k;
-
-	while(recv(keyboard.keyc, &k) == 1){
-		fprint(2, "keyh: key: %d\n", k.r);
-		if(k.mod & MControl){
-			switch(k.r){
-			case '1': case '2': case '3': case '4': case '5':
-			case '6': case '7': case '8': case '9':
-				switchdesk(k.r - '1');
-				break;
-			}
-		}
-	}
-}
-
-void
 loadwallpaper(void)
 {
 	if(wallpaperpath == nil)
@@ -311,13 +303,12 @@ loadwallpaper(void)
 	close(fd);
 }
 
-void
+/*static void
 mousehandler(void* arg)
 {
 	Mouse m;
 	while(recv(mousectl->c, &m)){
 		if(m.buttons & 1){
-			// Left button
 			for(int i = 0; i < MAXDESKTOPS; i++){
 				if(ptinrect(m.xy, iconrects[i])){
 					switchdesk(i);
@@ -326,193 +317,153 @@ mousehandler(void* arg)
 			}
 		}
 	}
-}
+}*/
 
-/*Window*
-newwindow(void)
-{
-	Window *w = malloc(sizeof(Window));
-	w->fd = open("/dev/window", OWRITE);
-	// todo: setup rect (split screen)
-	w->rect = Rect(0, 0, 400, 300);
-	w->title = "nwm";
-	w->next = windows;
-	windows = w;
-	return w;
-	}*/
-
-void
-notifyhandler(void* arg)
-{
-	NotifyMsg msg;
-	uvlong now;
-
-	while(1){
-		now = nsec();
-		if(recv(notifychan, &msg) == -1)
-			continue;
-
-		strncpy(notification, msg.text, sizeof(notification));
-		notification_ts = msg.timeout;
-		drawstatus();
-	}
-}
-
-void
-notifyfs(void* arg)
-{
-	int fd, cfd;
-	char path[128];
-
-	snprint(path, sizeof(path), "%sctl", notifypath);
-	fd = create(path, OREAD|OCEXEC, 0666);
-	if(fd < 0) {
-		fprint(2, "notifyfs: can't create ctl: %r\n");
-		/*threadexitsall("notifyfs");*/
-		close(fd);
-	}
-
-	while(1){
-		cfd = await(notifypath, OREAD);
-		if(cfd < 0) continue;
-
-		NotifyMsg msg;
-		int n = read(cfd, msg.text, sizeof(msg.text)-1);
-		if(n > 0){
-			msg.text[n] = 0;
-			msg.timeout = nsec() + 10*1000000000LL;
-			send(notifychan, &msg);
-		}
-		close(cfd);
-	}
-}
-
-void
+static void
 switchdesk(int newdesk)
 {
+	int f;
+
 	if(newdesk < 0 || newdesk >= MAXDESKTOPS)
 		return;
 
-	for(Window *w = desks[currentdesk].windows; w; w = w->next)
-		write(w->fd, "hide", 4);
+	// Скрываем окна текущего стола
+	for(Window *w = desks[currentdesk].windows; w; w = w->next){
+		if((f = wsyswctl(w->id, OWRITE)) < 0)
+			return;
+
+		write(f, "hide", 4);
+		close(f);
+	}
 
 	currentdesk = newdesk;
 
-	for(Window *w = desks[currentdesk].windows; w; w = w->next)
-		write(w->fd, "show", 4);
+	// Показываем окна нового стола
+	for(Window *w = desks[currentdesk].windows; w; w = w->next){
+		if((f = wsyswctl(w->id, OWRITE)) < 0)
+			return;
+
+		write(f, "show", 4);
+		close(f);
+	}
 
 	drawstatus();
-	fprint(2, "switchdesk %d\n", newdesk);
 }
 
-/*void
-notifyfs(void* arg)
+static void
+winclose(void)
 {
-	int fd, cfd;
-	char data[256];
+	Window *w = nil, *prev = nil;
 
-	if(access(notifypath, AEXIST) == 0)
-		remove(notifypath);
-	if(syspipe() < 0)
-		sysfatal("pipe: %r");
-	bind("/pipe", notifypath, MREPL);
-
-	for(;;){
-		cfd = open(notifypath, OREAD);
-		if(cfd < 0) continue;
-
-		int n = read(cfd, data, sizeof(data)-1);
-		if(n > 0){
-			data[n] = 0;
-			strncpy(notification, data, sizeof(notification));
-			notification_ts = nsec() + 10*1000000000LL;
-		}
-		close(cfd);
+	// Ищем последнее окно в текущем рабочем столе
+	for(Window *curr = desks[currentdesk].windows; curr != nil; curr = curr->next){
+		prev = w;    // Сохраняем предыдущий элемент
+		w = curr;    // Текущий элемент становится последним найденным
 	}
+
+	if(w == nil)
+		return;      // Нет окон для закрытия
+
+	// Посылаем команду закрытия
+	int f;
+	if((f = wsyswctl(w->id, OWRITE)) >= 0){
+		write(f, "delete", 6);
+		close(f);
+	}
+
+	// Удаляем из списка
+	if(prev != nil)
+		prev->next = nil;    // Отсоединяем последний элемент
+	else
+		desks[currentdesk].windows = nil;  // Список стал пустым
+
+	free(w);
+	desks[currentdesk].num--;
+	drawstatus();    // Обновляем интерфейс
 }
 
-void
-notifyfs(void* arg)
+static int
+winrun(char *name)
 {
-	int fd, cfd;
-	char data[256];
+	int old_ids[50], new_ids[50];
+	int old_count = 0, new_count;
 
-	if(access(notifypath, AEXIST) == 0)
-		remove(notifypath);
+	// Получаем текущий список ID
+	wsysscan((int**)old_ids, &old_count);
 
-	fd = create(notifypath, OREAD, 0666);
-	if(fd < 0)
-		sysfatal("create: %r");
+	if(rfork(RFPROC|RFNOWAIT|RFNAMEG|RFENVG|RFCFDG|RFREND) == 0)
+		execl("/bin/rc", "rc", name, nil);
 
-	if(mount(fd, -1, "/dev", MBEFORE, "dwm", 'M') < 0)
-		sysfatal("mount: %r");
-
-
+	// Ждём появления нового ID
 	for(;;){
-		cfd = open(notifypath, OREAD);
-		if(cfd < 0) continue;
+		sleep(100);
+		wsysscan((int**)new_ids, &new_count);
 
-		int n = read(cfd, data, sizeof(data)-1);
-		if(n > 0){
-			data[n] = 0;
-			strncpy(notification, data, sizeof(notification));
-			notification_ts = nsec() + 10*1000000000LL;
+		// Ищем новый ID
+		for(int i = 0; i < new_count; i++){
+			int found = 0;
+			for(int j = 0; j < old_count; j++){
+				// Old ID
+				if(new_ids[i] == old_ids[j]){
+					found = 1;
+					break;
+				}
+			}
+			if(!found)
+				return new_ids[i];
 		}
-		close(cfd);
 	}
-	}*/
+	return -1;
+}
 
-/*void
-nnotifyfs(void* arg)
+static Window*
+winnew(void)
 {
-	int fd, cfd;
-	char data[256];
+	Window *w = malloc(sizeof(Window));
+	if(w == nil)
+		sysfatal("malloc: %r");
 
-	if(access(notifypath, AEXIST) == 0)
-		remove(notifypath);
-	if(syspipe() < 0)
-		sysfatal("pipe: %r");
-	bind("/pipe", notifypath, MREPL);
+	// Создаём окно и получаем его ID
+	w->id = winrun("window");
 
-	for(;;){
-		cfd = open(notifypath, OREAD);
-		if(cfd < 0) continue;
+	// Настройка параметров
+	w->desktop = currentdesk;
+	w->rect = Rect(0, STATUSHEIGHT, Dx(screen->r), Dy(screen->r)-STATUSHEIGHT);
 
-		int n = read(cfd, data, sizeof(data)-1);
-		if(n > 0){
-			data[n] = 0;
-			strncpy(notification, data, sizeof(notification));
-			notification_ts = nsec() + 10*1000000000LL;
-		}
-		close(cfd);
-	}
-	}*/
+	// Добавляем в список
+	w->next = desks[currentdesk].windows;
+	desks[currentdesk].windows = w;
+	desks[currentdesk].num++;
 
-/*void
-tilewindows(int desk)
+	return w;
+}
+
+static int
+wsyswctl(int id, int mode)
 {
-	int n = desks[desk].num;
-	if(n == 0) return;
+	char s[64];
 
-	int masterwidth = screen->r.max.x * 2/3;
-	int x = 0;
+	snprint(s, sizeof(s), "/dev/wsys/%d/wctl", id);
 
-	Window* w = desks[desk].windows;
-	w->rect = Rect(0, STATUSHEIGHT, masterwidth, screen->r.max.y);
-	fprint(w->fd, "rect %d %d %d %d",
-	       w->rect.min.x, w->rect.min.y,
-	       w->rect.max.x, w->rect.max.y);
+	return open(s, mode);
+}
 
-	x = masterwidth;
-	int slavewidth = (screen->r.max.x - masterwidth) / (n-1);
-	for(w = w->next; w; w = w->next) {
-		w->rect = Rect(x, STATUSHEIGHT, x + slavewidth, screen->r.max.y);
-		fprint(w->fd, "rect %d %d %d %d",
-		       w->rect.min.x, w->rect.min.y,
-		       w->rect.max.x, w->rect.max.y);
-		x += slavewidth;
-	}
-}*/
+static void
+wsysscan(int **ids, int *dsn)
+{
+	int i;
+	Dir *ds, *d;
+	*dsn = 0;
+
+	seek(wsys, 0, 0);
+	if((*dsn = dirreadall(wsys, &ds)) < 0)
+		sysfatal("wsysscan: /dev/wsys: %r");
+
+	for(i = 0, d = ds; i < *dsn; i++, d++)
+		(*ids)[i] = atoi(d->name);
+
+	free(ds);
+}
 
 static void
 usage(void)
@@ -538,9 +489,9 @@ threadmain(int argc, char* argv[])
 		threadexitsall("initdraw");
 	}
 
-	/*statusbg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0xCCCCCCFF);
-	accentcol = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0x0055FFFF);
-	greenbg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0x00FF00FF);*/
+	if((wsys = open("/dev/wsys", OREAD)) < 0)
+		sysfatal("open /dev/wsys: %r");
+
 	statusbg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0x000000FF);
 	accentcol = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0xFFA500FF);
 	greenbg = allocimage(display, Rect(0,0,1,1), RGB24, 1, 0x000000FF);
@@ -548,24 +499,23 @@ threadmain(int argc, char* argv[])
 	loadwallpaper();
 	drawstatus();
 
-	keyboard.mods = 0;
-	kbdctl = initkeyboard(nil);
+	/*keyboard.mods = 0;*/
+	/*kbdctl = initkeyboard(nil);
 	if(kbdctl == nil)
-		sysfatal("initkeyboard failed");
-	keyboard.keyc = chancreate(sizeof(Key), 0);
-	keyboard.mods = 0;
-	proccreate(keyboardthread, kbdctl, 8*1024);
-	proccreate(keyboardhandler, nil, 4096);
+	sysfatal("initkeyboard failed");*/
+	/*keyboard.keyc = chancreate(sizeof(Key), 0);
+	  keyboard.mods = 0;*/
+	proccreate(keyboardthread, nil, 8*1024);
 
-	mousectl = initmouse(nil, screen);
+	/*mousectl = initmouse(nil, screen);
 	if(mousectl == nil)
-		sysfatal("initmouse failed");
-	proccreate(mousehandler, nil, 4096);
+		sysfatal("initmouse failed: %r");
+		proccreate(mousehandler, nil, 4096);*/
 
-	notifychan = chancreate(sizeof(NotifyMsg), 0);
+	/*notifychan = chancreate(sizeof(NotifyMsg), 0);
 
 	proccreate(notifyfs, nil, 4096);
-	proccreate(notifyhandler, nil, 4096);
+	proccreate(notifyhandler, nil, 4096);*/
 
 	for(;;){
 		/*if(access(wallpaperpath, AREAD) == 0)

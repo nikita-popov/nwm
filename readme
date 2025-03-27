@@ -17,6 +17,10 @@ Just use it like:
 nwm
 For more details see config.h.
 
+Statuc script example:
+
+echo `{date +'%Y-%m-%d_%H:%M:%S'}' | nwm'
+
 4. Bugs
 
 Yes.
