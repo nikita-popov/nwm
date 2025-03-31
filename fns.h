@@ -32,11 +32,15 @@ int	goodrect(Rectangle);
 int	inborder(Rectangle, Point);
 
 void paneldirty(void);
-void updatepanel(Window *w);
 void panelredraw(void);
 void panelthread(void *);
 void panelinit(void);
+void switch_workspace(int ws);
+int keyevent(char c, Rune r);
+void spawn(char *cmd);
+void closewindow(void);
+void exit(void);
 
-#define	runemalloc(n)		malloc((n)*sizeof(Rune))
-#define	runerealloc(a, n)	realloc(a, (n)*sizeof(Rune))
-#define	runemove(a, b, n)	memmove(a, b, (n)*sizeof(Rune))
+#define runemalloc(n)		malloc((n)*sizeof(Rune))
+#define runerealloc(a, n)	realloc(a, (n)*sizeof(Rune))
+#define runemove(a, b, n)	memmove(a, b, (n)*sizeof(Rune))

@@ -1,9 +1,9 @@
 </$objtype/mkfile
 BIN=/$objtype/bin
 
-TARG=rio
+TARG=nwm
 OFILES=\
-	rio.$O\
+	nwm.$O\
 	data.$O\
 	fsys.$O\
 	scrl.$O\
@@ -26,5 +26,5 @@ UPDATE=\
 $O.out:	/$objtype/lib/libdraw.a /$objtype/lib/libframe.a \
 	/$objtype/lib/libthread.a /$objtype/lib/libplumb.a /$objtype/lib/libc.a
 syms:V:
-	$CC -a $CFLAGS rio.c	> syms
-	$CC -aa $CFLAGS *.c 	>>syms
+	$CC -a $CFLAGS nwm.c	> syms
+	$CC -aa $CFLAGS *.c	>>syms

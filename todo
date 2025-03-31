@@ -1,19 +1,8 @@
-Initial stuff:
-- draw black screen - done
-- draw some white text - done
-- draw green line - obsolet
-- draw bar with 9 (1-9) tags and version (as status) - done
-- get and print kb input, close nwm on kb command - done
-- open/close fullscreen window on kb command - done
-- set tag to window and switch tag on kb command - done
-- get click on tag/status - done
-- draw window with mouse in float layout (rio/dwm swallow) - obsolet, just run window with rio
-- show status (text output from rc script, like i3status) - done
-- run new window on S-n
-- run window with vt on S-t
-- run window with nty on S-Ret
-- run window with command on S-r, command input in status (like dmenu)
-- fill man and publish
-
-
-/mnt/term/home/p/it/typemachine/nwm
+High:
+- hide window completely
+- fix random crash on win close
+Low:
+- show status (text from preudofile, like i3status)
+- add tile with dwm logic
+- check key code instead of rune
+- run window with command on S-d, command input in status (like dmenu)

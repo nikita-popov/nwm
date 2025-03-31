@@ -290,7 +290,7 @@ wsetselect(Window *w, uint q0, uint q1)
     Return:
 	w->p0 = p0;
 	w->p1 = p1;
-	updatepanel(w);
+	paneldirty();
 }
 
 static void
@@ -1227,7 +1227,7 @@ wselect(Window *w)
 		if(w->mc.msec-clickmsec >= 500)
 			clickwin = nil;
 	}
-	updatepanel(w);
+	paneldirty();
 }
 
 /*

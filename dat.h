@@ -1,65 +1,70 @@
-enum
-{
-	Qdir,			/* /dev for this window */
-	Qscreen,
-	Qsnarf,
-	Qwctl,
-	Qtap,
-	Qwsys,		/* directory of window directories */
-	Qwsysdir,		/* window directory, child of wsys */
+enum {
+  Qdir, /* /dev for this window */
+  Qscreen,
+  Qsnarf,
+  Qwctl,
+  Qtap,
+  Qwsys,    /* directory of window directories */
+  Qwsysdir, /* window directory, child of wsys */
 
-	Qcons,
-	Qconsctl,
-	Qcursor,
-	Qwdir,
-	Qwinid,
-	Qwinname,
-	Qlabel,
-	Qkbd,
-	Qmouse,
-	Qtext,
-	Qwindow,
+  Qcons,
+  Qconsctl,
+  Qcursor,
+  Qwdir,
+  Qwinid,
+  Qwinname,
+  Qlabel,
+  Qkbd,
+  Qmouse,
+  Qtext,
+  Qwindow,
 
-	QMAX,
-	Qglobal = Qcons,	/* anything >= must have non nil window */
+  QMAX,
+  Qglobal = Qcons, /* anything >= must have non nil window */
 };
 
-#define	STACK	8192
-#define	MAXSNARF	100*1024
+#define ISVISIBLE(C)	((C->tag == tag))
 
-typedef	struct	Consreadmesg Consreadmesg;
-typedef	struct	Conswritemesg Conswritemesg;
-typedef struct	Kbdreadmesg Kbdreadmesg;
-typedef	struct	Stringpair Stringpair;
-typedef	struct	Dirtab Dirtab;
-typedef	struct	Fid Fid;
-typedef	struct	Filsys Filsys;
-typedef	struct	Mouseinfo	Mouseinfo;
-typedef	struct	Mousereadmesg Mousereadmesg;
-typedef	struct	Mousestate	Mousestate;
-typedef	struct	Ref Ref;
-typedef	struct	Timer Timer;
-typedef	struct	Wctlmesg Wctlmesg;
-typedef	struct	Window Window;
-typedef	struct	Xfid Xfid;
+#define STACK	8192
+#define MAXSNARF	100*1024
+
+typedef struct Consreadmesg Consreadmesg;
+typedef struct Conswritemesg Conswritemesg;
+typedef struct Kbdreadmesg Kbdreadmesg;
+typedef struct Stringpair Stringpair;
+typedef struct Dirtab Dirtab;
+typedef struct Fid Fid;
+typedef struct Filsys Filsys;
+typedef struct Mouseinfo	Mouseinfo;
+typedef struct Mousereadmesg Mousereadmesg;
+typedef struct Mousestate	Mousestate;
+typedef struct Ref Ref;
+typedef struct Timer Timer;
+typedef struct Wctlmesg Wctlmesg;
+typedef struct Window Window;
+typedef struct Xfid Xfid;
 typedef struct Tapmesg Tapmesg;
 
 typedef struct Panel Panel;
+typedef struct KeyCommand KeyCommand;
+
+#define BORDERW 2
+static const unsigned int borderpx = BORDERW;
 
 enum
 {
-	Selborder		= 4,		/* border of selected window */
-	Unselborder	= 1,		/* border of unselected window */
-	Scrollwid 		= 12,		/* width of scroll bar */
-	Scrollgap 		= 4,		/* gap right of scroll bar */
-	BIG			= 3,		/* factor by which window dimension can exceed screen */
+	Selborder	= BORDERW,	/* border of selected window */
+	Unselborder	= BORDERW,	/* border of unselected window */
+	Scrollwid	= 12,	/* width of scroll bar */
+	Scrollgap	= 4,	/* gap right of scroll bar */
+	BIG		= 3,	/* factor by which window dimension can exceed screen */
 	TRUE		= 1,
 	FALSE		= 0,
 };
 
-#define	QID(w,q)	((w<<8)|(q))
-#define	WIN(q)	((((ulong)(q).path)>>8) & 0xFFFFFF)
-#define	FILE(q)	(((ulong)(q).path) & 0xFF)
+#define QID(w,q)	((w<<8)|(q))
+#define WIN(q)		((((ulong)(q).path)>>8) & 0xFFFFFF)
+#define FILE(q)	(((ulong)(q).path) & 0xFF)
 
 enum	/* control messages */
 {
@@ -132,38 +137,38 @@ struct Window
 	Image		*i;		/* window image, nil when deleted */
 	Mousectl	mc;
 	Mouseinfo	mouse;
-	Channel		*ck;		/* chan(char*) */
-	Channel		*cctl;		/* chan(Wctlmesg)[4] */
-	Channel		*conswrite;	/* chan(Conswritemesg) */
-	Channel		*consread;	/* chan(Consreadmesg) */
-	Channel		*mouseread;	/* chan(Mousereadmesg) */
-	Channel		*wctlread;	/* chan(Consreadmesg) */
-	Channel		*kbdread;	/* chan(Consreadmesg) */
-	Channel		*complete;	/* chan(Completion*) */
-	Channel		*gone;		/* chan(char*) */
-	uint			nr;			/* number of runes in window */
-	uint			maxr;		/* number of runes allocated in r */
-	Rune			*r;
-	uint			nraw;
-	Rune			*raw;
-	uint			org;
-	uint			q0;
-	uint			q1;
-	uint			qh;
-	int			id;
-	char			name[32];
-	uint			namecount;
-	Rectangle		scrollr;
+	Channel	*ck;		/* chan(char*) */
+	Channel	*cctl;		/* chan(Wctlmesg)[4] */
+	Channel	*conswrite;	/* chan(Conswritemesg) */
+	Channel	*consread;	/* chan(Consreadmesg) */
+	Channel	*mouseread;	/* chan(Mousereadmesg) */
+	Channel	*wctlread;	/* chan(Consreadmesg) */
+	Channel	*kbdread;	/* chan(Consreadmesg) */
+	Channel	*complete;	/* chan(Completion*) */
+	Channel	*gone;		/* chan(char*) */
+	uint		nr;		/* number of runes in window */
+	uint		maxr;		/* number of runes allocated in r */
+	Rune		*r;
+	uint		nraw;
+	Rune		*raw;
+	uint		org;
+	uint		q0;
+	uint		q1;
+	uint		qh;
+	int		id;
+	char		name[32];
+	uint		namecount;
+	Rectangle	scrollr;
 	/*
 	 * Rio once used originwindow, so screenr could be different from i->r.
 	 * Now they're always the same but the code doesn't assume so.
 	*/
-	Rectangle		screenr;	/* screen coordinates of window */
-	int			resized;
-	int			wctlready;
-	Rectangle		lastsr;
-	int			topped;
-	int			notefd;
+	Rectangle	screenr;	/* screen coordinates of window */
+	int		resized;
+	int		wctlready;
+	Rectangle	lastsr;
+	int		topped;
+	int		notefd;
 	uchar		scrolling;
 	Cursor		cursor;
 	Cursor		*cursorp;
@@ -176,20 +181,46 @@ struct Window
 	uchar		kbdopen;
 	uchar		keyup;
 	uchar		winnameread;
-	char			*label;
-	char			*dir;
+	char		*label;
+	char		*dir;
+	/* nwm stuff */
+	unsigned int	tag;
+	Window		*next;
+	Window		*snext;
 };
+
+/*struct Monitr
+{
+	Rectangle screenr;
+	Window *windows;
+	Window *sel;
+	Window *stack;
+	unsigned int tag;
+	};*/
 
 struct Panel
 {
-	QLock l;
+	QLock;
 	Rectangle r;
 	Image     *bg;
 	Image     *activebg;
 	Image     *fg;
-	int       ws;
-	int       dirty;
-	char      status[128];
+	int       tag;
+};
+
+enum
+{
+	Mmod4	= 1<<0,
+	Mctl	= 1<<1,
+	Mshift	= 1<<2,
+	Malt	= 1<<3,
+};
+
+struct KeyCommand
+{
+	int mask;
+	int key;
+	void (*action)(int);
 };
 
 void		winctl(void*);
@@ -200,7 +231,7 @@ Window*	wpointto(Point);
 Window*	wtop(Point);
 void		wtopme(Window*);
 void		wbottomme(Window*);
-char*	wcontents(Window*, int*);
+char*		wcontents(Window*, int*);
 int		wclose(Window*);
 uint		wbacknl(Window*, uint, uint);
 void		wcurrent(Window*);
@@ -219,42 +250,42 @@ void		wsetorigin(Window*, uint, int);
 void		wsetpid(Window*, int, int);
 void		wshow(Window*, uint);
 void		wsnarf(Window*);
-void 		wscrsleep(Window*, uint);
+void		wscrsleep(Window*, uint);
 
 struct Dirtab
 {
-	char		*name;
+	char	*name;
 	uchar	type;
-	uint		qid;
-	uint		perm;
+	uint	qid;
+	uint	perm;
 };
 
 struct Fid
 {
-	int		fid;
-	int		busy;
-	int		open;
-	int		mode;
-	Qid		qid;
+	int	fid;
+	int	busy;
+	int	open;
+	int	mode;
+	Qid	qid;
 	Window	*w;
 	Dirtab	*dir;
-	Fid		*next;
-	int		nrpart;
+	Fid	*next;
+	int	nrpart;
 	uchar	rpart[UTFmax];
 };
 
 struct Xfid
 {
-		Ref;
-		Xfid		*next;
-		Xfid		*free;
-		Fcall;
-		Channel	*c;	/* chan(void(*)(Xfid*)) */
-		Fid		*f;
-		uchar	*buf;
-		Filsys	*fs;
-		int		flushtag;	/* our tag, so flush can find us */
-		Channel	*flushc;	/* channel(int) to notify us we're being flushed */
+	Ref;
+	Xfid		*next;
+	Xfid		*free;
+	Fcall;
+	Channel	*c;	/* chan(void(*)(Xfid*)) */
+	Fid		*f;
+	uchar		*buf;
+	Filsys		*fs;
+	int		flushtag;	/* our tag, so flush can find us */
+	Channel	*flushc;	/* channel(int) to notify us we're being flushed */
 };
 
 Channel*	xfidinit(void);
@@ -273,13 +304,13 @@ enum
 
 struct Filsys
 {
-		int		cfd;
-		int		sfd;
-		int		pid;
-		char		*user;
-		Channel	*cxfidalloc;	/* chan(Xfid*) */
-		Channel	*csyncflush;	/* chan(int) */
-		Fid		*fids[Nhash];
+	int		cfd;
+	int		sfd;
+	int		pid;
+	char		*user;
+	Channel	*cxfidalloc;	/* chan(Xfid*) */
+	Channel	*csyncflush;	/* chan(int) */
+	Fid		*fids[Nhash];
 };
 
 Filsys*	filsysinit(Channel*);
@@ -294,12 +325,12 @@ struct Timer
 	int		dt;
 	int		cancel;
 	Channel	*c;	/* chan(int) */
-	Timer	*next;
+	Timer		*next;
 };
 
 Font		*font;
 Mousectl	*mousectl;
-Mouse	*mouse;
+Mouse		*mouse;
 Display	*display;
 Image	*view;
 Screen	*wscreen;
@@ -325,33 +356,33 @@ int	reverse;	/* there are no pastel paints in the dungeons and dragons world -- 
 
 Window	**window;
 Window	*wkeyboard;	/* window of simulated keyboard */
-int		nwindow;
-int		snarffd;
-int		gotscreen;
-int		servekbd;
+int	nwindow;
+int	snarffd;
+int	gotscreen;
+int	servekbd;
 
 Channel *opentap;	/* open fromtap or totap */
 Channel *closetap;	/* close fromtap or totap */
-Channel	*fromtap;	/* keyboard output from the tap program */
-Channel *totap;		/* our keyboard input to tap program */
+Channel *fromtap;	/* keyboard output from the tap program */
+Channel *totap;	/* our keyboard input to tap program */
 
 Window	*input;
-QLock	all;			/* BUG */
+QLock	all;		/* BUG */
 Filsys	*filsys;
 Window	*hidden[100];
-int		nhidden;
-int		nsnarf;
+int	nhidden;
+int	nsnarf;
 Rune*	snarf;
-int		scrolling;
-int		maxtab;
+int	scrolling;
+int	maxtab;
 Channel*	winclosechan;
-char		*startdir;
-int		sweeping;
-char		srvpipe[];
-char		srvwctl[];
-int		errorshouldabort;
-int		menuing;		/* menu action is pending; waiting for window to be indicated */
-int		snarfversion;	/* updated each time it is written */
-int		messagesize;		/* negotiated in 9P version setup */
-int		shiftdown;
-int		debug;
+char	*startdir;
+int	sweeping;
+char	srvpipe[];
+char	srvwctl[];
+int	errorshouldabort;
+int	menuing;	/* menu action is pending; waiting for window to be indicated */
+int	snarfversion;	/* updated each time it is written */
+int	messagesize;	/* negotiated in 9P version setup */
+int	shiftdown;
+int	debug;
