@@ -2,14 +2,14 @@ nwm
 
 1. Description
 
-dwm like window manager for Plan 9/9front system.
+Window manager that is a very strange mix of `dwm` and `rio` for Plan 9/9front system.
 
 2. Build
 
+You can look at dat.h for some configuration.
+
 mk
 mk install
-
-You can look at dat.h for some configuration.
 
 3. Usage
 
